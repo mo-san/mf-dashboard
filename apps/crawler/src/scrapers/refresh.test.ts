@@ -1,7 +1,11 @@
 import type { Page } from "playwright";
-import { chromium } from "playwright";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { getHttpBody } from "./http.js";
+
+vi.mock("./http.js", () => ({ getHttpBody: vi.fn<() => Promise<Buffer>>() }));
+afterEach(() => vi.resetAllMocks());
 import {
+  clickRefreshButton,
   getMaxWaitMinutes,
   getRefreshStatus,
   navigateToAccountsPage,
@@ -74,132 +78,87 @@ describe("summarizeRefreshRows", () => {
 });
 
 describe("getRefreshStatus", () => {
-  test("実際のページ遷移で読み取りが中断されても再取得し、リンクがない口座名も保持する", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      // The interruption and a missing service link cannot be induced safely in
-      // read-only service E2E. Keep this navigation failure fixture anonymous/minimal.
-      await page.route("https://moneyforward.com/accounts", (route) =>
-        route.fulfill({
-          contentType: "text/html; charset=utf-8",
-          body: '<table id="account-table"><tr><td>Institution A</td><td class="account-status">更新中</td></tr></table>',
-        }),
-      );
-      await page.goto("https://moneyforward.com/accounts");
-      const locate = page.locator.bind(page);
-      const table = locate("#account-table");
-      const evaluate = table.evaluate.bind(table);
-      const interrupt = () =>
-        page.evaluate(
-          () =>
-            new Promise<never>(() => {
-              window.location.reload();
-            }),
-        );
-      const evaluateSpy = vi
-        .spyOn(table, "evaluate")
-        .mockImplementation(evaluate)
-        .mockImplementationOnce(interrupt);
-      vi.spyOn(page, "locator").mockImplementation((selector) => {
-        if (selector === "#account-table") return table;
-        // Exercise the same real navigation failure against the old per-cell reader.
-        if (selector === "#account-table tr:has(td.account-status)")
-          return {
-            count: async () => 1,
-            nth: () => ({ locator: () => ({ allTextContents: interrupt }) }),
-          } as unknown as ReturnType<Page["locator"]>;
-        return locate(selector);
-      });
-      // The second read must use the real DOM extraction, rather than a mock result.
-      await expect(getRefreshStatus(page)).resolves.toEqual({
-        incompleteAccounts: ["Institution A"],
-        remainingCount: 1,
-      });
-      expect(evaluateSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      await browser.close();
-    }
-  });
+  // Navigation interruptions cannot be induced deterministically in read-only E2E.
+  // This minimal anonymous fixture verifies the replacement never touches the DOM.
+  const updating =
+    '<table id="account-table"><tr><td>Institution A</td><td class="account-status">更新中</td></tr></table>';
+  const complete =
+    '<table id="account-table"><tr><td>Institution A</td><td class="account-status">正常</td></tr></table>';
 
-  function mockPage(read: () => Promise<RefreshStatusRow[]>, closed = false) {
-    const evaluate = vi.fn<() => Promise<RefreshStatusRow[]>>(read);
-    const goto = vi.fn<() => Promise<null>>().mockResolvedValue(null);
-    const locator = vi
-      .fn<(selector: string) => { evaluate: typeof evaluate }>()
-      .mockReturnValue({ evaluate });
-    const page = {
-      locator,
-      goto,
-      isClosed: vi.fn<() => boolean>().mockReturnValue(closed),
-    } as unknown as Page;
-    return { page, evaluate, goto, locator };
+  function mockPage() {
+    const request = {};
+    const locator = vi.fn<() => unknown>(() => {
+      throw new Error("Execution context was destroyed");
+    });
+    const goto = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const click = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    return { request, locator, goto, click, page: { request, locator, goto } as unknown as Page };
   }
 
-  test("1回の読み取り結果から更新中の口座を集計する", async () => {
-    const { page, evaluate, locator } = mockPage(async () => [
-      { name: " Institution A ", statuses: ["更新中"] },
-      { name: "Institution B", statuses: ["正常"] },
-    ]);
+  test("ブラウザーの実行コンテキストに触れずHTTPで状態を取得する", async () => {
+    vi.mocked(getHttpBody).mockResolvedValue(Buffer.from(updating));
+    const { page, locator, goto, request } = mockPage();
     await expect(getRefreshStatus(page)).resolves.toEqual({
       incompleteAccounts: ["Institution A"],
       remainingCount: 1,
     });
-    expect(evaluate).toHaveBeenCalledOnce();
-    expect(locator).toHaveBeenCalledWith("#account-table");
-  });
-
-  test("遷移で読み取りが中断されたら口座一覧を開き直して1回だけ再取得する", async () => {
-    const read = vi
-      .fn<() => Promise<RefreshStatusRow[]>>()
-      .mockRejectedValueOnce(
-        new Error(
-          "locator.evaluate: Execution context was destroyed, most likely because of a navigation",
-        ),
-      )
-      .mockResolvedValueOnce([{ name: "Institution A", statuses: ["更新中"] }]);
-    const { page, evaluate, goto } = mockPage(read);
-    await expect(getRefreshStatus(page)).resolves.toEqual({
-      incompleteAccounts: ["Institution A"],
-      remainingCount: 1,
-    });
-    expect(evaluate).toHaveBeenCalledTimes(2);
-    expect(goto).toHaveBeenCalledOnce();
-    expect(goto).toHaveBeenCalledWith("https://moneyforward.com/accounts", expect.any(Object));
-  });
-
-  test("遷移による中断が続いたら2回目のエラーを返す", async () => {
-    const failure = new Error("Execution context was destroyed");
-    const { page, evaluate, goto } = mockPage(async () => {
-      throw failure;
-    });
-    await expect(getRefreshStatus(page)).rejects.toBe(failure);
-    expect(evaluate).toHaveBeenCalledTimes(2);
-    expect(goto).toHaveBeenCalledOnce();
+    expect(getHttpBody).toHaveBeenCalledWith(
+      request,
+      "https://moneyforward.com/accounts",
+      "text/html",
+    );
+    expect(locator).not.toHaveBeenCalled();
+    expect(goto).not.toHaveBeenCalled();
   });
 
   test.each([
-    "Page crashed",
-    "Timeout 60000ms exceeded",
-    "Target page, context or browser has been closed",
-  ])("遷移による中断以外は再試行しない: %s", async (message) => {
-    const failure = new Error(message);
-    const { page, evaluate, goto } = mockPage(async () => {
-      throw failure;
-    });
-    await expect(getRefreshStatus(page)).rejects.toBe(failure);
-    expect(evaluate).toHaveBeenCalledOnce();
-    expect(goto).not.toHaveBeenCalled();
+    "<html>Sign in</html>",
+    '<table id="account-table"></table><table id="account-table"></table>',
+  ])("欠損・重複した表を完了とみなさない", async (html) => {
+    // Expired login and DOM corruption cannot safely be requested from live E2E.
+    vi.mocked(getHttpBody).mockResolvedValue(Buffer.from(html));
+    await expect(getRefreshStatus(mockPage().page)).rejects.toThrow("table missing or ambiguous");
   });
 
-  test("ページが閉じていたら遷移エラーでも再試行しない", async () => {
-    const failure = new Error("Execution context was destroyed");
-    const { page, evaluate, goto } = mockPage(async () => {
-      throw failure;
-    }, true);
-    await expect(getRefreshStatus(page)).rejects.toBe(failure);
-    expect(evaluate).toHaveBeenCalledOnce();
-    expect(goto).not.toHaveBeenCalled();
+  test("HTTP障害を更新完了とみなさない", async () => {
+    vi.mocked(getHttpBody).mockRejectedValue(new Error("HTTP failure"));
+    await expect(getRefreshStatus(mockPage().page)).rejects.toThrow("HTTP failure");
+  });
+
+  function refreshPage() {
+    const mock = mockPage();
+    mock.locator.mockImplementation(() => ({ first: () => ({ click: mock.click }) }) as never);
+    const waitForTimeout = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    return { ...mock, page: { ...mock.page, waitForTimeout } as unknown as Page };
+  }
+
+  test("一括更新の開始後は画面遷移せず、更新中から完了へHTTPでポーリングする", async () => {
+    vi.mocked(getHttpBody)
+      .mockResolvedValueOnce(Buffer.from(updating))
+      .mockResolvedValueOnce(Buffer.from(complete));
+    const { page, goto, click } = refreshPage();
+    const onWaiting = vi.fn<() => void>();
+    await expect(clickRefreshButton(page, { pollIntervalMs: 0, onWaiting })).resolves.toEqual({
+      completed: true,
+      incompleteAccounts: [],
+    });
+    expect(click).toHaveBeenCalledOnce();
+    expect(goto).toHaveBeenCalledOnce();
+    expect(goto).toHaveBeenCalledWith("https://moneyforward.com/", {
+      waitUntil: "domcontentloaded",
+    });
+    expect(onWaiting).toHaveBeenCalledTimes(2);
+    expect(onWaiting).toHaveBeenNthCalledWith(1, expect.objectContaining({ remainingCount: 1 }));
+    expect(onWaiting).toHaveBeenNthCalledWith(2, expect.objectContaining({ remainingCount: 0 }));
+  });
+
+  test("待機期限を過ぎた場合もHTTPで未完了口座を返す", async () => {
+    vi.mocked(getHttpBody).mockResolvedValue(Buffer.from(updating));
+    await expect(clickRefreshButton(refreshPage().page, { maxWaitMinutes: 0 })).resolves.toEqual({
+      completed: false,
+      incompleteAccounts: ["Institution A"],
+      remainingCount: 1,
+    });
   });
 });
 
