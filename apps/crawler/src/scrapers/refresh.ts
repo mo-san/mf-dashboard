@@ -26,23 +26,40 @@ export async function navigateToAccountsPage(
 export async function getRefreshStatus(
   page: Page,
 ): Promise<{ incompleteAccounts: string[]; remainingCount: number }> {
-  const rows = page.locator("#account-table tr:has(td.account-status)");
-  const count = await rows.count();
-  const refreshRows: RefreshStatusRow[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const row = rows.nth(i);
-    const statuses = await row.locator("td.account-status").allTextContents();
-    const nameLink = row.locator("td.service a").first();
-    refreshRows.push({
-      name: statuses.some((status) => status.trim() === "更新中")
-        ? await ((await nameLink.count()) > 0 ? nameLink : row.locator("td").first()).textContent()
-        : null,
-      statuses,
-    });
+  async function readStatus() {
+    // Read one document snapshot. Separate locator calls can straddle the
+    // accounts page's automatic navigation while institutions are updating.
+    // Waiting for the table also prevents a loading/login page from looking complete.
+    const rows = await page.locator("#account-table").evaluate(
+      (table) =>
+        Array.from(table.querySelectorAll("tr:has(td.account-status)"), (row) => ({
+          name: (row.querySelector("td.service a") ?? row.querySelector("td"))?.textContent ?? null,
+          statuses: Array.from(
+            row.querySelectorAll("td.account-status"),
+            (cell) => cell.textContent ?? "",
+          ),
+        })),
+      undefined,
+      { timeout: NAVIGATION_TIMEOUT_MS },
+    );
+    return summarizeRefreshRows(rows);
   }
 
-  return summarizeRefreshRows(refreshRows);
+  try {
+    return await readStatus();
+  } catch (err) {
+    if (
+      page.isClosed() ||
+      !(err instanceof Error) ||
+      !err.message.includes("Execution context was destroyed")
+    ) {
+      throw err;
+    }
+
+    debug("Account status read interrupted by navigation; reopening accounts once...");
+    await navigateToAccountsPage(page);
+    return readStatus();
+  }
 }
 
 export interface RefreshStatusRow {

@@ -3,6 +3,7 @@ import type { Browser, BrowserContext } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { scrapeInstitutionCategories } from "../../src/scrapers/institution-categories.js";
 import { selectLinkedPnsAccounts } from "../../src/scrapers/portfolio.js";
+import { getRefreshStatus } from "../../src/scrapers/refresh.js";
 import { getRegisteredAccounts } from "../../src/scrapers/registered-accounts.js";
 import { launchLoggedInContext, withNewPage } from "./helpers.js";
 
@@ -42,6 +43,12 @@ describe("accounts page structure", () => {
       expect(structure.rowCount).toBeGreaterThan(0);
       expect(structure.rowsWithAccountReference).toBe(structure.rowCount);
       expect(structure.rowsWithStatus).toBe(structure.rowCount);
+
+      const status = await getRefreshStatus(page);
+      expect(Number.isInteger(status.remainingCount)).toBe(true);
+      expect(status.remainingCount).toBeGreaterThanOrEqual(0);
+      expect(status.remainingCount).toBeLessThanOrEqual(structure.rowCount);
+      expect(status.incompleteAccounts.every((name) => typeof name === "string")).toBe(true);
     });
   });
 

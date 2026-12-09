@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { chromium } from "playwright";
 import { describe, expect, test, vi } from "vitest";
 import {
   getMaxWaitMinutes,
@@ -73,50 +74,139 @@ describe("summarizeRefreshRows", () => {
 });
 
 describe("getRefreshStatus", () => {
-  test("service linkがない更新中行は先頭セルの名称を使う", async () => {
-    const statusCells = {
-      allTextContents: vi.fn<() => Promise<string[]>>().mockResolvedValue(["更新中"]),
-    };
-    const nameLink = {
-      count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
-    };
-    const firstCell = {
-      textContent: vi.fn<() => Promise<string | null>>().mockResolvedValue(" Institution A "),
-    };
-    const allCells = {
-      first: vi.fn<() => typeof firstCell>().mockReturnValue(firstCell),
-    };
-    const nameLinkLocator = {
-      first: vi.fn<() => typeof nameLink>().mockReturnValue(nameLink),
-    };
-    const row = {
-      locator: vi.fn<
-        (selector: string) => typeof statusCells | typeof nameLinkLocator | typeof allCells
-      >((selector) => {
-        if (selector === "td.account-status") return statusCells;
-        if (selector === "td.service a") return nameLinkLocator;
-        return allCells;
-      }),
-    };
-    const rows = {
-      count: vi.fn<() => Promise<number>>().mockResolvedValue(1),
-      nth: vi.fn<() => typeof row>().mockReturnValue(row),
-    };
-    const page = {
-      locator: vi.fn<() => typeof rows>().mockReturnValue(rows),
-    } as unknown as Page;
+  test("実際のページ遷移で読み取りが中断されても再取得し、リンクがない口座名も保持する", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      // The interruption and a missing service link cannot be induced safely in
+      // read-only service E2E. Keep this navigation failure fixture anonymous/minimal.
+      await page.route("https://moneyforward.com/accounts", (route) =>
+        route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: '<table id="account-table"><tr><td>Institution A</td><td class="account-status">更新中</td></tr></table>',
+        }),
+      );
+      await page.goto("https://moneyforward.com/accounts");
+      const locate = page.locator.bind(page);
+      const table = locate("#account-table");
+      const evaluate = table.evaluate.bind(table);
+      const interrupt = () =>
+        page.evaluate(
+          () =>
+            new Promise<never>(() => {
+              window.location.reload();
+            }),
+        );
+      const evaluateSpy = vi
+        .spyOn(table, "evaluate")
+        .mockImplementation(evaluate)
+        .mockImplementationOnce(interrupt);
+      vi.spyOn(page, "locator").mockImplementation((selector) => {
+        if (selector === "#account-table") return table;
+        // Exercise the same real navigation failure against the old per-cell reader.
+        if (selector === "#account-table tr:has(td.account-status)")
+          return {
+            count: async () => 1,
+            nth: () => ({ locator: () => ({ allTextContents: interrupt }) }),
+          } as unknown as ReturnType<Page["locator"]>;
+        return locate(selector);
+      });
+      // The second read must use the real DOM extraction, rather than a mock result.
+      await expect(getRefreshStatus(page)).resolves.toEqual({
+        incompleteAccounts: ["Institution A"],
+        remainingCount: 1,
+      });
+      expect(evaluateSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      await browser.close();
+    }
+  });
 
+  function mockPage(read: () => Promise<RefreshStatusRow[]>, closed = false) {
+    const evaluate = vi.fn<() => Promise<RefreshStatusRow[]>>(read);
+    const goto = vi.fn<() => Promise<null>>().mockResolvedValue(null);
+    const locator = vi
+      .fn<(selector: string) => { evaluate: typeof evaluate }>()
+      .mockReturnValue({ evaluate });
+    const page = {
+      locator,
+      goto,
+      isClosed: vi.fn<() => boolean>().mockReturnValue(closed),
+    } as unknown as Page;
+    return { page, evaluate, goto, locator };
+  }
+
+  test("1回の読み取り結果から更新中の口座を集計する", async () => {
+    const { page, evaluate, locator } = mockPage(async () => [
+      { name: " Institution A ", statuses: ["更新中"] },
+      { name: "Institution B", statuses: ["正常"] },
+    ]);
     await expect(getRefreshStatus(page)).resolves.toEqual({
       incompleteAccounts: ["Institution A"],
       remainingCount: 1,
     });
-    expect(firstCell.textContent).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(locator).toHaveBeenCalledWith("#account-table");
+  });
+
+  test("遷移で読み取りが中断されたら口座一覧を開き直して1回だけ再取得する", async () => {
+    const read = vi
+      .fn<() => Promise<RefreshStatusRow[]>>()
+      .mockRejectedValueOnce(
+        new Error(
+          "locator.evaluate: Execution context was destroyed, most likely because of a navigation",
+        ),
+      )
+      .mockResolvedValueOnce([{ name: "Institution A", statuses: ["更新中"] }]);
+    const { page, evaluate, goto } = mockPage(read);
+    await expect(getRefreshStatus(page)).resolves.toEqual({
+      incompleteAccounts: ["Institution A"],
+      remainingCount: 1,
+    });
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(goto).toHaveBeenCalledOnce();
+    expect(goto).toHaveBeenCalledWith("https://moneyforward.com/accounts", expect.any(Object));
+  });
+
+  test("遷移による中断が続いたら2回目のエラーを返す", async () => {
+    const failure = new Error("Execution context was destroyed");
+    const { page, evaluate, goto } = mockPage(async () => {
+      throw failure;
+    });
+    await expect(getRefreshStatus(page)).rejects.toBe(failure);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(goto).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    "Page crashed",
+    "Timeout 60000ms exceeded",
+    "Target page, context or browser has been closed",
+  ])("遷移による中断以外は再試行しない: %s", async (message) => {
+    const failure = new Error(message);
+    const { page, evaluate, goto } = mockPage(async () => {
+      throw failure;
+    });
+    await expect(getRefreshStatus(page)).rejects.toBe(failure);
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(goto).not.toHaveBeenCalled();
+  });
+
+  test("ページが閉じていたら遷移エラーでも再試行しない", async () => {
+    const failure = new Error("Execution context was destroyed");
+    const { page, evaluate, goto } = mockPage(async () => {
+      throw failure;
+    }, true);
+    await expect(getRefreshStatus(page)).rejects.toBe(failure);
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(goto).not.toHaveBeenCalled();
   });
 });
 
 describe("navigateToAccountsPage", () => {
   test.each([
     "page.goto: net::ERR_ABORTED at https://moneyforward.com/accounts",
+    'page.goto: Navigation to "https://moneyforward.com/accounts" is interrupted by another navigation to "https://moneyforward.com/accounts"',
     "page.goto: Timeout 30000ms exceeded.",
   ])("一時的な遷移エラーを1回だけ再試行する: %s", async (message) => {
     const goto = vi
