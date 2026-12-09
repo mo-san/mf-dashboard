@@ -10,7 +10,11 @@ export interface GotoWithRetryOptions extends GotoOptions {
 
 function isRetryableNavigationError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return message.includes("net::ERR_ABORTED") || message.includes("Timeout");
+  return (
+    message.includes("net::ERR_ABORTED") ||
+    message.includes("interrupted by another navigation") ||
+    message.includes("Timeout")
+  );
 }
 
 /**
