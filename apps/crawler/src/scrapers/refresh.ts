@@ -1,7 +1,10 @@
+import { setTimeout } from "node:timers/promises";
 import type { RefreshResult } from "@mf-dashboard/db/types";
 import { mfUrls } from "@mf-dashboard/meta/urls";
+import { load } from "cheerio";
 import type { Page } from "playwright";
 import { debug, info, warn } from "../logger.js";
+import { getHttpBody } from "./http.js";
 import { gotoWithRetry } from "./navigation.js";
 
 const DEFAULT_MAX_WAIT_MINUTES = 20;
@@ -26,40 +29,24 @@ export async function navigateToAccountsPage(
 export async function getRefreshStatus(
   page: Page,
 ): Promise<{ incompleteAccounts: string[]; remainingCount: number }> {
-  async function readStatus() {
-    // Read one document snapshot. Separate locator calls can straddle the
-    // accounts page's automatic navigation while institutions are updating.
-    // Waiting for the table also prevents a loading/login page from looking complete.
-    const rows = await page.locator("#account-table").evaluate(
-      (table) =>
-        Array.from(table.querySelectorAll("tr:has(td.account-status)"), (row) => ({
-          name: (row.querySelector("td.service a") ?? row.querySelector("td"))?.textContent ?? null,
-          statuses: Array.from(
-            row.querySelectorAll("td.account-status"),
-            (cell) => cell.textContent ?? "",
-          ),
-        })),
-      undefined,
-      { timeout: NAVIGATION_TIMEOUT_MS },
-    );
-    return summarizeRefreshRows(rows);
-  }
-
-  try {
-    return await readStatus();
-  } catch (err) {
-    if (
-      page.isClosed() ||
-      !(err instanceof Error) ||
-      !err.message.includes("Execution context was destroyed")
-    ) {
-      throw err;
-    }
-
-    debug("Account status read interrupted by navigation; reopening accounts once...");
-    await navigateToAccountsPage(page);
-    return readStatus();
-  }
+  const body = await getHttpBody(page.request, mfUrls.accounts, "text/html");
+  const $ = load(body.toString("utf8"));
+  const table = $("#account-table");
+  if (table.length !== 1) throw new Error("Account status table missing or ambiguous");
+  const rows = table
+    .find("tr:has(td.account-status)")
+    .toArray()
+    .map((row) => {
+      const link = $(row).find("td.service a").first();
+      return {
+        name: link.length ? link.text() : $(row).find("td").first().text(),
+        statuses: $(row)
+          .find("td.account-status")
+          .toArray()
+          .map((cell) => $(cell).text()),
+      };
+    });
+  return summarizeRefreshRows(rows);
 }
 
 export interface RefreshStatusRow {
@@ -132,10 +119,7 @@ export async function clickRefreshButton(
   // Wait for refresh to start
   await page.waitForTimeout(3000);
 
-  // Navigate to accounts page to check update status
-  await navigateToAccountsPage(page);
-
-  info("Waiting for all updates to complete on /accounts page...");
+  info("Waiting for all updates to complete via /accounts HTTP requests...");
 
   const startTime = Date.now();
 
@@ -157,10 +141,7 @@ export async function clickRefreshButton(
       return { completed: true, incompleteAccounts: [] };
     }
 
-    // Wait and navigate to accounts page again to get fresh status
-    // Using goto instead of reload to avoid ERR_ABORTED when frame is detached
-    await page.waitForTimeout(pollIntervalMs);
-    await navigateToAccountsPage(page);
+    await setTimeout(pollIntervalMs);
   }
 
   // Timeout: get list of accounts still updating

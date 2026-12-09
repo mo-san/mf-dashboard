@@ -10,6 +10,8 @@ export const mfUrls = {
   monthlyCashFlow: `${BASE_URL}/cf/monthly`,
   /** 資産推移 */
   assetHistory: `${BASE_URL}/bs/history`,
+  /** 資産推移の CSV ダウンロード */
+  assetHistoryCsv: `${BASE_URL}/bs/history/csv`,
   /** ポートフォリオ */
   portfolio: `${BASE_URL}/bs/portfolio`,
   /** 負債 */
