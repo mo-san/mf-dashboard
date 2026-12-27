@@ -1,6 +1,7 @@
 import type { RegisteredAccounts } from "@mf-dashboard/db/types";
 import type { Page } from "playwright";
 import { describe, test, expect, vi } from "vitest";
+import { parseDepositPortfolioItem, resolveDepositTableCategory } from "./deposit-tables.js";
 import { createManualHoldingKey } from "./manual-holding-accounts.js";
 import {
   attachManualHoldingReference,
@@ -10,12 +11,10 @@ import {
   haveSamePnsRowMultiset,
   identifyTableTypeFromTitle,
   isPointCategory,
-  parseDepositPortfolioItem,
   parseFundPortfolioItem,
   parseOptionalJapaneseNumber,
   parsePnsPortfolioItem,
   parseStockPortfolioItem,
-  resolveDepositTableCategory,
   selectLinkedPnsAccounts,
   selectLinkedPnsPortfolioItems,
 } from "./portfolio.js";

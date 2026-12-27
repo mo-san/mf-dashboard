@@ -1,9 +1,11 @@
+import { normalizePortfolioCategories } from "@mf-dashboard/db/repository/save-scraped-data";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { sendDiscordNotification } from "./discord.js";
 import {
   buildNotificationPayload,
   selectNotificationGroup,
   sendSuccessNotifications,
+  sendFailureNotifications,
 } from "./notification.js";
 import type { GroupData } from "./scraper.js";
 import { sendErrorNotification } from "./slack.js";
@@ -134,3 +136,35 @@ describe("sendSuccessNotifications", () => {
     expect(sendDiscordNotification).toHaveBeenCalledTimes(1);
   });
 });
+
+test("預金の照合失敗を個人情報なしでSlackに渡す", async () => {
+  const portfolio = {
+    totalAssets: 123456,
+    items: [
+      {
+        type: "預金・現金",
+        name: "Asset A",
+        institution: "Bank A",
+        accountMfId: "account-a",
+        balance: 123456,
+        depositSource: { table: 1, row: 2, link: "通常" as const },
+      },
+    ],
+  };
+  const failure = expectError(() => normalizePortfolioCategories(portfolio, { accounts: [] }));
+  await sendFailureNotifications(failure);
+  expect(sendErrorNotification).toHaveBeenCalledWith(failure);
+  expect(failure.message).toBe(
+    "Cannot classify a deposit: 預金表 1 行 2 (リンク 通常) 登録一覧に口座IDなし",
+  );
+});
+
+function expectError(action: () => unknown): Error {
+  try {
+    action();
+  } catch (error) {
+    if (error instanceof Error) return error;
+    throw error;
+  }
+  throw new Error("Expected an error");
+}
