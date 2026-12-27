@@ -71,6 +71,7 @@ export async function runCrawler(progress: CrawlerProgressReporter): Promise<voi
         CRAWLER_STEPS.institutionCategories,
         () => runInstitutionCategoryPhase(activeRuntime.page),
       );
+      progress.recordFacts({ categories: institutionCategories.size });
       await runCrawlerStep(progress, CRAWLER_STEPS.databaseSave, () =>
         runCashFlowHistoryPhase(
           activeRuntime.db,

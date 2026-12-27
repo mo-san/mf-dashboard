@@ -43,6 +43,8 @@ RUN package_manager=$(node -p "require('./package.json').packageManager") \
     && rm -rf /pnpm/store /var/lib/apt/lists/*
 
 COPY . .
+ARG MF_DASHBOARD_REVISION
+ENV MF_DASHBOARD_REVISION=${MF_DASHBOARD_REVISION}
 
 RUN mkdir -p /app/data /app/crawler-state \
     && chmod 1777 /app/crawler-state \

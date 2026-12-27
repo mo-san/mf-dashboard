@@ -8,6 +8,8 @@ import {
   type CrawlerRunStepDetails,
   type CrawlerRunTimelineItem,
 } from "./crawler-run-state.js";
+import { writeIncident, type IncidentFacts } from "./incident.js";
+import { warn } from "./logger.js";
 
 export type CrawlerStepMetadata = Record<string, string | number | string[]>;
 export type CrawlerReason = CrawlerRunReason;
@@ -41,6 +43,7 @@ const BASELINE_STEP_COUNT = Object.keys(CRAWLER_STEPS).length;
 
 export interface CrawlerProgressReporter {
   getState: () => CrawlerRunStateSnapshot;
+  recordFacts: (facts: IncidentFacts) => void;
   startStep: (step: CrawlerCurrentStep, metadata?: CrawlerStepMetadata) => Promise<string>;
   updateStep: (stepId: string, metadata?: CrawlerStepMetadata) => Promise<void>;
   completeStep: (stepId: string, metadata?: CrawlerStepMetadata) => Promise<void>;
@@ -121,6 +124,7 @@ export async function createCrawlerProgressReporter(
   run: { id: string; source: string; startedAt: string },
   reporterOptions: CrawlerProgressReporterOptions = {},
 ): Promise<CrawlerProgressReporter> {
+  const facts: IncidentFacts = {};
   let state: CrawlerRunStateSnapshot = {
     version: 1,
     runId: run.id,
@@ -177,6 +181,7 @@ export async function createCrawlerProgressReporter(
   }
 
   return {
+    recordFacts: (values) => Object.assign(facts, values),
     getState: () => structuredClone(state),
     startStep: async (step, metadata) => {
       const id = randomUUID();
@@ -265,6 +270,12 @@ export async function createCrawlerProgressReporter(
             failedStep?.reason ?? { code: "unknown_error", message: "処理に失敗しました" };
         }
       });
+      if (state.runStatus === "failed") {
+        // 記録の失敗で、本来の更新エラーを覆い隠さない。
+        await writeIncident(options.statePath, state, facts).catch(() => {
+          warn("Failed to write crawler incident");
+        });
+      }
     },
   };
 }
@@ -322,6 +333,21 @@ export async function runCrawlerStep<T>(
     await reporter.completeStep(stepId);
     return result;
   } catch (error) {
+    if (step.code === "database_save" && error instanceof Error) {
+      const match = error.message.match(
+        /^Cannot classify a deposit: 預金表 (\d+) 行 (\d+) \(リンク (なし|通常|手動|その他)\) (口座名が空|口座名の一致なし|口座名が複数一致|登録一覧に口座IDなし|公式カテゴリなし)$/,
+      );
+      if (match) {
+        reporter.recordFacts({
+          deposit: {
+            table: Number(match[1]),
+            row: Number(match[2]),
+            link: match[3],
+            reason: match[4],
+          },
+        });
+      }
+    }
     await reporter.failStep(stepId, normalizeCrawlerError(error, options.failureCode ?? step.code));
     throw error;
   }

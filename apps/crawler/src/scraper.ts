@@ -22,7 +22,7 @@ import {
 import { getLiabilities } from "./scrapers/liabilities.js";
 import { getManualHoldingAccountMap } from "./scrapers/manual-holding-accounts.js";
 import { getLinkedAccountDetailSource, getPortfolio } from "./scrapers/portfolio.js";
-import { clickRefreshButton, getMaxWaitMinutes } from "./scrapers/refresh.js";
+import { clickRefreshButton, getMaxWaitMinutes, RefreshButtonTimeout } from "./scrapers/refresh.js";
 import { getRegisteredAccounts } from "./scrapers/registered-accounts.js";
 import { applyScheduledWithdrawals } from "./scrapers/scheduled-withdrawals.js";
 import { getSpendingTargets } from "./scrapers/spending-targets.js";
@@ -137,6 +137,9 @@ async function scrapeGlobalData(
         );
       }
     } catch (error) {
+      if (error instanceof RefreshButtonTimeout) {
+        progress.recordFacts({ buttonWaitMs: error.waitMs });
+      }
       await progress.failStep(refreshStep, normalizeCrawlerError(error, "refresh_failed"));
       throw error;
     }
@@ -148,6 +151,7 @@ async function scrapeGlobalData(
     () => getRegisteredAccounts(page),
     { failureCode: "registered_accounts_failed" },
   );
+  progress.recordFacts({ registered: registeredAccounts.accounts.length });
   log(`Registered accounts: ${registeredAccounts.accounts.length}`);
 
   const portfolioResult = await runCrawlerStep(
@@ -157,6 +161,7 @@ async function scrapeGlobalData(
     { failureCode: "portfolio_failed" },
   );
   const { portfolio, registeredAccounts: accountsWithScheduledWithdrawals } = portfolioResult;
+  progress.recordFacts({ portfolio: portfolio.items.length });
   log(`Portfolio: ${portfolio.items.length} items`);
 
   const liabilities = await runCrawlerStep(
@@ -267,6 +272,8 @@ async function runPhase2(
     try {
       await switchGroup(page, groupId);
       const groupData = await scrapeGroupData(page, group);
+      if (groupId === NO_GROUP_ID)
+        progress.recordFacts({ allAccounts: groupData.registeredAccounts.accounts.length });
       groupDataList.push(groupData);
       await progress.completeStep(groupStep);
     } catch (error) {

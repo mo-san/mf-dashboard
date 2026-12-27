@@ -26,6 +26,9 @@ services:
       - "${WEB_PUBLISH:-8765:8765}"
 
   crawler:
+    build:
+      args:
+        MF_DASHBOARD_REVISION: ${MF_DASHBOARD_REVISION:-}
     environment:
       CREDENTIALS_SOURCE: ${CREDENTIALS_SOURCE:-}
       MF_USERNAME: ${MF_USERNAME:-}

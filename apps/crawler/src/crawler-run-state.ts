@@ -325,7 +325,10 @@ export async function writeCrawlerRunState(
   state: CrawlerRunStateSnapshot,
   options: CrawlerRunStateFileOptions = {},
 ): Promise<void> {
-  const statePath = getCrawlerRunStatePath(options);
+  await writeAtomicJson(getCrawlerRunStatePath(options), state);
+}
+
+export async function writeAtomicJson(statePath: string, state: unknown): Promise<void> {
   await mkdir(path.dirname(statePath), { recursive: true });
 
   const temporaryPath = `${statePath}.${process.pid}.${randomUUID()}.tmp`;
