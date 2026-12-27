@@ -112,7 +112,7 @@ export async function clickRefreshButton(
   await page.goto(mfUrls.home, { waitUntil: "domcontentloaded" });
 
   const refreshButton = page.locator('a:has-text("一括更新")').first();
-  await refreshButton.click();
+  await refreshButton.click({ timeout: 30000 });
 
   info("Refreshing accounts...");
 
