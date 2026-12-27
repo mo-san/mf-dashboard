@@ -143,6 +143,7 @@ describe("getRefreshStatus", () => {
       incompleteAccounts: [],
     });
     expect(click).toHaveBeenCalledOnce();
+    expect(click).toHaveBeenCalledWith({ timeout: 30000 });
     expect(goto).toHaveBeenCalledOnce();
     expect(goto).toHaveBeenCalledWith("https://moneyforward.com/", {
       waitUntil: "domcontentloaded",
