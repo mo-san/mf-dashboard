@@ -1,6 +1,7 @@
 import { mfUrls } from "@mf-dashboard/meta/urls";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { readDeposits } from "../../src/scrapers/deposit-tables.js";
 import { NO_GROUP_ID } from "../../src/scrapers/group.js";
 import { scrapeInstitutionCategories } from "../../src/scrapers/institution-categories.js";
 import { selectManualHoldingAccounts } from "../../src/scrapers/manual-holding-accounts.js";
@@ -117,11 +118,9 @@ describe("portfolio page structure", () => {
 
   test("預金行に金融機関セルと任意の口座詳細リンク構造が存在する", async () => {
     await withNewPage(context, async (page) => {
-      await gotoPortfolio(page);
+      const deposits = await readDeposits(page);
       const rows = page.locator("table.table-depo tbody tr");
-      if ((await rows.count()) === 0) {
-        throw new Error("The account has no deposit row");
-      }
+      expect(deposits.length).toBe(await rows.count());
 
       for (let index = 0; index < (await rows.count()); index++) {
         const institutionCell = rows.nth(index).locator("td").nth(2);

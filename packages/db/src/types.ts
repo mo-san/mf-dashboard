@@ -61,6 +61,8 @@ export interface CashFlowSummary {
 
 // --- Portfolio (/bs/portfolio) ---
 export interface PortfolioItem {
+  // 保存失敗時の診断用。口座名やURLを通知に載せない。
+  depositSource?: { table: number; row: number; link: "なし" | "通常" | "手動" | "その他" };
   mfId?: string; // Money Forward上の保有項目ID
   accountMfId?: string; // 明示キーで解決した登録口座ID
   subAccountMfId?: string; // 手動入力資産のsub-account ID

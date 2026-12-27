@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { describe, test, expect, beforeAll, beforeEach, afterAll } from "vitest";
+import { describe, test, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import * as schema from "../schema/schema";
 import { closeTestDb, createTestDb, resetTestDb } from "../test-helpers";
 import type { ScrapedData } from "../types";
@@ -199,6 +199,30 @@ describe("normalizePortfolioCategories", () => {
     },
   );
 
+  test.each([
+    ["", undefined, "口座名が空"],
+    ["Institution B", undefined, "口座名の一致なし"],
+    ["Bank A", "account-x", "登録一覧に口座IDなし"],
+    ["Bank A", "bank-a", "公式カテゴリなし"],
+  ] as const)("照合不能の理由だけを通知に渡す %s", (institution, accountMfId, reason) => {
+    const portfolio = {
+      totalAssets: 123456,
+      items: [
+        {
+          accountMfId,
+          name: "Asset A",
+          type: "預金・現金",
+          institution,
+          balance: 123456,
+          depositSource: { table: 2, row: 3, link: "通常" as const },
+        },
+      ],
+    };
+    expect(() => normalizePortfolioCategories(portfolio, registeredAccounts)).toThrow(
+      new Error(`Cannot classify a deposit: 預金表 2 行 3 (リンク 通常) ${reason}`),
+    );
+  });
+
   test("同名口座が複数ある場合は名称で推測しない", () => {
     const duplicateAccounts = {
       accounts: [
@@ -227,7 +251,7 @@ describe("normalizePortfolioCategories", () => {
           ["crypto-a", "暗号資産・FX・貴金属"],
         ]),
       ),
-    ).toThrow("Cannot classify a deposit");
+    ).toThrow("口座名が複数一致");
   });
 });
 
@@ -282,7 +306,13 @@ describe("saveScrapedData", () => {
     const data = createScrapedData();
     data.portfolio.items[0]!.type = "預金・現金";
 
-    await expect(saveScrapedData(db, data)).rejects.toThrow("Cannot classify a deposit");
+    const transaction = vi.spyOn(db, "transaction");
+    try {
+      await expect(saveScrapedData(db, data)).rejects.toThrow("Cannot classify a deposit");
+      expect(transaction).not.toHaveBeenCalled();
+    } finally {
+      transaction.mockRestore();
+    }
     await expect(db.select().from(schema.holdings).all()).resolves.toEqual([]);
   });
 

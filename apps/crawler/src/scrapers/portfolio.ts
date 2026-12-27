@@ -5,6 +5,7 @@ import type { Locator, Page } from "playwright";
 import { debug, warn } from "../logger.js";
 import { parseDecimalNumber, parseJapaneseNumber, parsePercentage } from "../parsers.js";
 import { extractAccountMfIdFromDetailUrl, isExpectedAccountDetailPage } from "./account-detail.js";
+import { readDeposits } from "./deposit-tables.js";
 import { createManualHoldingKey, type ManualHoldingAccountMap } from "./manual-holding-accounts.js";
 import { gotoWithRetry } from "./navigation.js";
 import {
@@ -12,7 +13,6 @@ import {
   type ScheduledWithdrawalStatus,
 } from "./scheduled-withdrawals.js";
 
-const DEPOSIT_TABLE_CATEGORIES = new Set(["預金・現金", "暗号資産", "電子マネー・プリペイド"]);
 const POINT_CATEGORIES = new Set(["ポイント・マイル", "ポイント"]);
 const UNKNOWN_CATEGORY = "不明";
 const INSURANCE_CATEGORY = "保険";
@@ -24,7 +24,6 @@ export const PNS_CORE_COLUMN_COUNT = 6;
 // Column indices for each table type
 const CELL_TIMEOUT = 1000;
 
-const DEPOSIT_COLUMNS = { NAME: 0, BALANCE: 1, INSTITUTION: 2 } as const;
 const STOCK_COLUMNS = {
   CODE: 0,
   NAME: 1,
@@ -84,16 +83,6 @@ async function getInstitutionFromCell(cells: Locator, index: number): Promise<st
   }
 }
 
-async function getAccountMfIdFromCell(cells: Locator, index: number): Promise<string | null> {
-  const href = await cells
-    .nth(index)
-    .locator("a")
-    .first()
-    .getAttribute("href", { timeout: CELL_TIMEOUT })
-    .catch(() => null);
-  return href ? extractAccountMfIdFromDetailUrl(href, "show") : null;
-}
-
 async function getPrecedingSectionTitle(table: Locator): Promise<string> {
   return table.evaluate((el) => {
     let prev = el.previousElementSibling;
@@ -106,61 +95,6 @@ async function getPrecedingSectionTitle(table: Locator): Promise<string> {
     }
     return "";
   });
-}
-
-export function resolveDepositTableCategory(titleText: string): string {
-  const category = titleText.trim();
-  return DEPOSIT_TABLE_CATEGORIES.has(category) ? category : "預金・現金";
-}
-
-export function parseDepositPortfolioItem(
-  category: string,
-  nameText: string,
-  institution: string,
-  balanceText: string,
-  accountMfId?: string | null,
-): PortfolioItem | null {
-  const name = nameText.trim();
-  if (!name) return null;
-
-  return {
-    name,
-    type: category,
-    institution,
-    balance: parseJapaneseNumber(balanceText),
-    ...(accountMfId ? { accountMfId } : {}),
-  };
-}
-
-// Parse deposits from .table-depo
-async function parseDeposits(page: Page): Promise<PortfolioItem[]> {
-  const tables = page.locator("table.table-depo");
-  const tableCount = await tables.count();
-  const items: PortfolioItem[] = [];
-
-  for (let t = 0; t < tableCount; t++) {
-    const table = tables.nth(t);
-    const sectionTitle = await getPrecedingSectionTitle(table);
-    const category = resolveDepositTableCategory(sectionTitle);
-    debug(`  .table-depo[${t}] title: "${sectionTitle}" -> ${category}`);
-
-    const rows = table.locator("tbody tr");
-    const count = await rows.count();
-
-    for (let i = 0; i < count; i++) {
-      const cells = rows.nth(i).locator("td");
-      // 並列取得
-      const [name, institution, balanceText, accountMfId] = await Promise.all([
-        getCellText(cells, DEPOSIT_COLUMNS.NAME),
-        getInstitutionFromCell(cells, DEPOSIT_COLUMNS.INSTITUTION),
-        getCellText(cells, DEPOSIT_COLUMNS.BALANCE, "0"),
-        getAccountMfIdFromCell(cells, DEPOSIT_COLUMNS.INSTITUTION),
-      ]);
-      const item = parseDepositPortfolioItem(category, name, institution, balanceText, accountMfId);
-      if (item) items.push(item);
-    }
-  }
-  return items;
 }
 
 // Helper to convert 0 to undefined only for optional numeric fields
@@ -656,13 +590,8 @@ export async function getPortfolio(
   }
 
   // Get individual items from bs/portfolio
-  await page.goto(mfUrls.portfolio, { waitUntil: "domcontentloaded" });
-  // ポートフォリオコンテンツが表示されるまで待機
-  await page.locator("h1.heading-normal").first().waitFor({ state: "visible", timeout: 10000 });
-
-  // 4つのパース関数を並列実行
-  const [deposits, stocks, funds, insuranceAndPoints] = await Promise.all([
-    parseDeposits(page),
+  const deposits = await readDeposits(page);
+  const [stocks, funds, insuranceAndPoints] = await Promise.all([
     parseStocks(page),
     parseFunds(page),
     parseInsuranceAndPoints(page, manualHoldingAccountMap, linkedAccountPnsSource),

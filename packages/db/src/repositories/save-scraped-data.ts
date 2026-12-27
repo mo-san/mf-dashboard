@@ -54,16 +54,31 @@ function buildCurrentAccountMfIdByName(
   return accountMfIdByName;
 }
 
+function depositError(item: PortfolioItem, reason: string): Error {
+  const source = item.depositSource;
+  const location = source
+    ? `預金表 ${source.table} 行 ${source.row} (リンク ${source.link})`
+    : "預金明細";
+  return new Error(`Cannot classify a deposit: ${location} ${reason}`);
+}
+
 function resolvePortfolioAccountMfId(
   item: PortfolioItem,
   currentAccountMfIds: ReadonlySet<string>,
   accountMfIdByName: ReadonlyMap<string, string | null>,
-): string | null {
+): string {
   if (item.accountMfId) {
-    return currentAccountMfIds.has(item.accountMfId) ? item.accountMfId : null;
+    if (!currentAccountMfIds.has(item.accountMfId)) {
+      throw depositError(item, "登録一覧に口座IDなし");
+    }
+    return item.accountMfId;
   }
 
-  return accountMfIdByName.get(item.institution) ?? null;
+  if (!item.institution.trim()) throw depositError(item, "口座名が空");
+  const id = accountMfIdByName.get(item.institution);
+  if (id === undefined) throw depositError(item, "口座名の一致なし");
+  if (id === null) throw depositError(item, "口座名が複数一致");
+  return id;
 }
 
 export function normalizePortfolioCategories(
@@ -80,9 +95,9 @@ export function normalizePortfolioCategories(
       if (item.type !== DEPOSIT_ASSET_CATEGORY) return item;
 
       const accountMfId = resolvePortfolioAccountMfId(item, currentAccountMfIds, accountMfIdByName);
-      const institutionCategory = accountMfId ? institutionCategories.get(accountMfId) : undefined;
+      const institutionCategory = institutionCategories.get(accountMfId);
       if (!institutionCategory) {
-        throw new Error("Cannot classify a deposit without a unique current account category");
+        throw depositError(item, "公式カテゴリなし");
       }
 
       return {
