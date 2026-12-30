@@ -361,6 +361,9 @@ def scan(db, root, repo, enabled):
                 continue
             answer = read_json(path)
             event = read_json(root / "requests" / path.name)
+            if answer.get("interrupted") is True:
+                complete(db, run_id, "調査中に中断・要確認")
+                continue
             if answer.get("error"):
                 complete(db, run_id, "AI 調査失敗")
                 continue
