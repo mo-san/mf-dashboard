@@ -132,6 +132,22 @@ WEB_PUBLISH=127.0.0.1:8765:8765  # ホスト内だけ (外からは Tailscale �
 | `AUTH_MODE`、`REFRESH_TOKEN`、crawler の各変数                    | コンテナの再作成のみ                                                   |
 | `WEB_PUBLISH`                                                     | コンテナの再作成のみ                                                   |
 
+## 障害調査と限定修正
+
+`repair` プロファイルで調査用の `repair-ai` と検証用の `repair-controller` を起動する。通常の起動はこの 2 サービスを対象にしない。既存の crawler イメージの Chromium を使い、ホスト側の Node.js やブラウザーに依存しない。
+
+- crawler は失敗ごとに匿名の診断記録を `repair_incidents` ボリュームに残す。検証側は配備されたソースのハッシュを GitHub の main と照合し、一致したコミットだけを調査に渡す。
+- 調査側は `repair_codex` に保存した ChatGPT のログイン状態を使う。検証側だけが `repair_github` の `github.pem` を読める。調査側には Docker のソケット、口座データ、GitHub の秘密鍵を渡さない。
+- 調査結果は `repair_answers` に残る。通知先は `MF_REPAIR_NTFY_URL` で指定する。通常は自動反映を無効にし、検証結果を記録する。
+- `MF_REPAIR_AUTO_APPLY=true` で、操作前に 5 秒で失敗し、30 秒以内に操作できた場合だけ、待機時間を 30 秒に変える修正を許可する。検証側は差分を再構成し、修正前の失敗と修正後の合格を確認して push する。本番は既存の定期デプロイに任せる。
+- 新しい版の稼働を確認できた場合だけ再実行する。別の更新が始まっていれば停止する。再実行の応答が失われたら二重送信を避けるため停止する。
+
+```sh
+docker compose build crawler
+docker compose --profile repair build repair-ai
+docker compose --profile repair up -d repair-ai repair-controller
+```
+
 ## 起動
 
 `cloudflared` を除く 3 サービスが起動する (`cloudflared` は profile の裏にあり、`--profile cloudflared` を付けない限り対象にならない)。

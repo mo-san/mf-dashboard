@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "report": { "type": "string" },
+    "diff": { "type": "string" },
+    "timeoutMs": { "type": "integer" }
+  },
+  "required": ["report", "diff", "timeoutMs"]
+}

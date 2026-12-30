@@ -42,3 +42,5 @@ terraform/.env
 docs
 *.md
 !README.md
+
+**/__pycache__

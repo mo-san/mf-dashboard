@@ -84,6 +84,27 @@ describe("crawler trigger server", () => {
     expect(progress.finish).toHaveBeenCalledWith("failed");
   });
 
+  test("障害対応の状態には明細と口座名を含めない", async () => {
+    const baseUrl = await listen(createCrawlerTriggerServer({ getState: async () => idleState }));
+    const res = await fetch(`${baseUrl}/repair/status`, { headers: authorizationHeaders });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      revision: null,
+      running: false,
+      startedAt: null,
+      timeline: [],
+    });
+  });
+
+  test("設定が無効なら操作前の確認を実行しない", async () => {
+    const baseUrl = await listen(createCrawlerTriggerServer({ getState: async () => idleState }));
+    const res = await fetch(`${baseUrl}/repair/probe`, {
+      method: "POST",
+      headers: authorizationHeaders,
+    });
+    expect(res.status).toBe(409);
+  });
+
   test("returns crawler status", async () => {
     const baseUrl = await listen(createCrawlerTriggerServer({ getState: async () => idleState }));
 
@@ -93,29 +114,35 @@ describe("crawler trigger server", () => {
     await expect(res.json()).resolves.toEqual(idleState);
   });
 
-  test.each(["/status", "/events"])("rejects unauthenticated reads from %s", async (path) => {
-    const getState = vi.fn<() => Promise<CrawlerRunState>>(async () => idleState);
-    const baseUrl = await listen(createCrawlerTriggerServer({ getState }));
+  test.each(["/status", "/events", "/repair/status", "/repair/probe"])(
+    "rejects unauthenticated reads from %s",
+    async (path) => {
+      const getState = vi.fn<() => Promise<CrawlerRunState>>(async () => idleState);
+      const baseUrl = await listen(createCrawlerTriggerServer({ getState }));
 
-    const res = await fetch(`${baseUrl}${path}`);
+      const res = await fetch(`${baseUrl}${path}`);
 
-    expect(res.status).toBe(401);
-    await expect(res.json()).resolves.toEqual({ error: "unauthorized" });
-    expect(getState).not.toHaveBeenCalled();
-  });
+      expect(res.status).toBe(401);
+      await expect(res.json()).resolves.toEqual({ error: "unauthorized" });
+      expect(getState).not.toHaveBeenCalled();
+    },
+  );
 
-  test.each(["/status", "/events"])("rejects reads with an invalid token from %s", async (path) => {
-    const getState = vi.fn<() => Promise<CrawlerRunState>>(async () => idleState);
-    const baseUrl = await listen(createCrawlerTriggerServer({ getState }));
+  test.each(["/status", "/events", "/repair/status", "/repair/probe"])(
+    "rejects reads with an invalid token from %s",
+    async (path) => {
+      const getState = vi.fn<() => Promise<CrawlerRunState>>(async () => idleState);
+      const baseUrl = await listen(createCrawlerTriggerServer({ getState }));
 
-    const res = await fetch(`${baseUrl}${path}`, {
-      headers: { authorization: "Bearer invalid-token" },
-    });
+      const res = await fetch(`${baseUrl}${path}`, {
+        headers: { authorization: "Bearer invalid-token" },
+      });
 
-    expect(res.status).toBe(401);
-    await expect(res.json()).resolves.toEqual({ error: "unauthorized" });
-    expect(getState).not.toHaveBeenCalled();
-  });
+      expect(res.status).toBe(401);
+      await expect(res.json()).resolves.toEqual({ error: "unauthorized" });
+      expect(getState).not.toHaveBeenCalled();
+    },
+  );
 
   test("streams crawler state changes and releases the watcher on disconnect", async () => {
     let state = idleState;

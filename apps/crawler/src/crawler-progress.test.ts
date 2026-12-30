@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -11,6 +11,52 @@ import {
 import { getCrawlerRunState, runWithCrawlerRunLock } from "./crawler-run-lock.js";
 
 describe("crawler progress", () => {
+  test("失敗ごとに件数と行位置だけを保存し、次の実行で上書きしない", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "crawler-incident-"));
+    const statePath = path.join(dir, "state.json");
+    const run = { id: "run-a", source: "scheduled", startedAt: "2026-07-01T00:00:00.000Z" };
+    try {
+      const progress = await createCrawlerProgressReporter(statePath, run);
+      const group = await progress.startStep(CRAWLER_STEPS.groupData, {
+        groupName: "Private Group",
+      });
+      await progress.completeStep(group);
+      progress.recordFacts({ registered: 20, allAccounts: 21, portfolio: 28, categories: 21 });
+      await expect(
+        runCrawlerStep(progress, CRAWLER_STEPS.databaseSave, async () => {
+          throw new Error(
+            "Cannot classify a deposit: 預金表 1 行 4 (リンク なし) 口座名の一致なし",
+          );
+        }),
+      ).rejects.toThrow("Cannot classify");
+      await progress.finish("failed");
+      const next = await createCrawlerProgressReporter(statePath, {
+        ...run,
+        id: "run-b",
+        source: "manual",
+      });
+      await next.finish("success");
+      const raw = await readFile(path.join(dir, "incidents/run-a.json"), "utf8");
+      expect(raw).not.toContain("Private Group");
+      expect(JSON.parse(raw)).toMatchObject({
+        step: "database_save",
+        runId: "run-a",
+        facts: {
+          registered: 20,
+          allAccounts: 21,
+          portfolio: 28,
+          categories: 21,
+          deposit: { table: 1, row: 4, link: "なし", reason: "口座名の一致なし" },
+        },
+      });
+      await expect(readFile(path.join(dir, "incidents/run-b.json"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("認証中の Playwright timeout を auth_failed に分類する", () => {
     const timeout = new Error("locator.waitFor: Timeout 30000ms exceeded");
     timeout.name = "TimeoutError";

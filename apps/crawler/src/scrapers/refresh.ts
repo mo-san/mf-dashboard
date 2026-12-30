@@ -10,6 +10,12 @@ import { gotoWithRetry } from "./navigation.js";
 const DEFAULT_MAX_WAIT_MINUTES = 20;
 const POLL_INTERVAL_MS = 30000; // 30 seconds
 const NAVIGATION_TIMEOUT_MS = 60000;
+const REFRESH_BUTTON_TIMEOUT_MS = 30000;
+
+export class RefreshButtonTimeout extends Error {
+  override name = "TimeoutError";
+  readonly waitMs = REFRESH_BUTTON_TIMEOUT_MS;
+}
 
 interface NavigationOptions {
   retryDelayMs?: number;
@@ -112,7 +118,21 @@ export async function clickRefreshButton(
   await page.goto(mfUrls.home, { waitUntil: "domcontentloaded" });
 
   const refreshButton = page.locator('a:has-text("一括更新")').first();
-  await refreshButton.click({ timeout: 30000 });
+  // trial で操作可能かだけを確認する。クリック送信後の例外は自動修正の対象外。
+  try {
+    await refreshButton.click({ trial: true, timeout: REFRESH_BUTTON_TIMEOUT_MS });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new RefreshButtonTimeout(
+        `一括更新ボタンの操作前にタイムアウトしました (${REFRESH_BUTTON_TIMEOUT_MS}ms)`,
+        {
+          cause: error,
+        },
+      );
+    }
+    throw error;
+  }
+  await refreshButton.click({ timeout: REFRESH_BUTTON_TIMEOUT_MS });
 
   info("Refreshing accounts...");
 

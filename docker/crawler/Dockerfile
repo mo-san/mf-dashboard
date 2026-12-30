@@ -43,8 +43,10 @@ RUN package_manager=$(node -p "require('./package.json').packageManager") \
     && rm -rf /pnpm/store /var/lib/apt/lists/*
 
 COPY . .
+RUN node docker/repair/source-hash.mjs > /app/crawler-source.sha256
 
-RUN mkdir -p /app/data /app/crawler-state \
+RUN mkdir -p /app/data /app/crawler-state /app/repair-incidents \
+    && chown node:node /app/repair-incidents \
     && chmod 1777 /app/crawler-state \
     && chmod 0755 /app/docker/crawler/entrypoint.sh
 USER node

@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+    Username*) echo x-access-token ;;
+    Password*) echo "$MF_APP_TOKEN" ;;
+    *) exit 1 ;;
+esac

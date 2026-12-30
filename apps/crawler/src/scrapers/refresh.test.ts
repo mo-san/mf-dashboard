@@ -1,11 +1,13 @@
 import type { Page } from "playwright";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { normalizeCrawlerError } from "../crawler-progress.js";
 import { getHttpBody } from "./http.js";
 
 vi.mock("./http.js", () => ({ getHttpBody: vi.fn<() => Promise<Buffer>>() }));
 afterEach(() => vi.resetAllMocks());
 import {
   clickRefreshButton,
+  RefreshButtonTimeout,
   getMaxWaitMinutes,
   getRefreshStatus,
   navigateToAccountsPage,
@@ -132,6 +134,27 @@ describe("getRefreshStatus", () => {
     return { ...mock, page: { ...mock.page, waitForTimeout } as unknown as Page };
   }
 
+  test("操作可能になる前のタイムアウトでは実際のクリックを送らない", async () => {
+    const { page, click } = refreshPage();
+    const timeout = new Error("timeout");
+    timeout.name = "TimeoutError";
+    click.mockRejectedValueOnce(timeout);
+    await expect(clickRefreshButton(page)).rejects.toBeInstanceOf(RefreshButtonTimeout);
+    expect(
+      normalizeCrawlerError(new RefreshButtonTimeout("操作前の待機"), "refresh_failed").code,
+    ).toBe("moneyforward_timeout");
+    expect(click).toHaveBeenCalledOnce();
+    expect(click).toHaveBeenCalledWith({ trial: true, timeout: 30000 });
+  });
+
+  test("クリック送信後の失敗は操作前のタイムアウトとして扱わない", async () => {
+    const { page, click } = refreshPage();
+    const timeout = new Error("timeout");
+    timeout.name = "TimeoutError";
+    click.mockResolvedValueOnce(undefined).mockRejectedValueOnce(timeout);
+    await expect(clickRefreshButton(page)).rejects.toBe(timeout);
+  });
+
   test("一括更新の開始後は画面遷移せず、更新中から完了へHTTPでポーリングする", async () => {
     vi.mocked(getHttpBody)
       .mockResolvedValueOnce(Buffer.from(updating))
@@ -142,8 +165,9 @@ describe("getRefreshStatus", () => {
       completed: true,
       incompleteAccounts: [],
     });
-    expect(click).toHaveBeenCalledOnce();
-    expect(click).toHaveBeenCalledWith({ timeout: 30000 });
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(click).toHaveBeenNthCalledWith(1, { trial: true, timeout: 30000 });
+    expect(click).toHaveBeenNthCalledWith(2, { timeout: 30000 });
     expect(goto).toHaveBeenCalledOnce();
     expect(goto).toHaveBeenCalledWith("https://moneyforward.com/", {
       waitUntil: "domcontentloaded",
