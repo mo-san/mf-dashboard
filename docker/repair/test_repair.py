@@ -1,3 +1,4 @@
+import fcntl
 import json
 from pathlib import Path
 import sqlite3
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mf_repair as repair
+import worker
 
 
 class RepairTests(unittest.TestCase):
@@ -53,6 +55,30 @@ class RepairTests(unittest.TestCase):
                 repair.scan(self.db, self.root, self.repo, False)
             verify.assert_called_once_with(self.repo, {**self.event, "commit": "a" * 40}, self.answer, apply=False)
             self.assertEqual(self.status(), "検証成功・反映停止中")
+
+    def test_active_investigation_is_not_marked_interrupted(self):
+        target = self.root / "answers" / f"{self.run_id}.json"
+        with target.with_suffix(".started").open("wb") as active:
+            fcntl.flock(active, fcntl.LOCK_EX)
+            active.write(b"started\n")
+            active.flush()
+            with patch.object(worker, "investigate") as investigate:
+                worker.investigate_once(self.event, self.root, target)
+                investigate.assert_not_called()
+            self.assertFalse(target.exists())
+        worker.investigate_once(self.event, self.root, target)
+        self.assertEqual(repair.read_json(target), {"interrupted": True})
+
+    def test_interrupted_investigation_stops_once(self):
+        repair.publish(self.events / f"{self.run_id}.json", self.event)
+        repair.scan(self.db, self.root, self.repo, True)
+        repair.publish(self.root / "answers" / f"{self.run_id}.json", {"interrupted": True})
+        with patch.object(repair, "verify") as verify:
+            for _ in range(2):
+                repair.scan(self.db, self.root, self.repo, True)
+            verify.assert_not_called()
+        self.assertEqual(self.status(), "調査中に中断・要確認")
+        repair.notify.assert_called_once_with(f"mf-dashboard {self.run_id}: 調査中に中断・要確認")
 
     def test_no_sensitive_data(self):
         for key in ["accountName", "url", "cookie", "amount"]:

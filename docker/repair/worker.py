@@ -1,4 +1,5 @@
 """専用の作業場所で公開リポジトリを取得し、AI の修正案を隔離して検証する。"""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,34 @@ def investigate(event, root):
         return answer
 
 
+def investigate_once(event, work, target):
+    # 回答と同じ永続ボリュームに記録し、実行中の別プロセスと中断済みの調査を区別する。
+    marker = target.with_suffix(".started")
+    with marker.open("a+b") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if target.exists():
+            return
+        if os.fstat(stream.fileno()).st_size:
+            publish(target, {"interrupted": True})
+            return
+        stream.write(b"started\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+        directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        try:
+            answer = investigate(event, work)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+            answer = {"error": True}
+        publish(target, answer)
+
+
 def main():
     root = Path(os.environ["MF_STATE"])
     for request in sorted((root / "requests").glob("*.json")):
@@ -61,10 +90,10 @@ def main():
             commit = event.pop("commit")
             if not re.fullmatch("[0-9a-f]{40}", commit) or not valid_incident(event, request.stem):
                 continue
-            answer = investigate({**event, "commit": commit}, root / "work")
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
-            answer = {"error": True}
-        publish(target, answer)
+        except (OSError, ValueError, KeyError, TypeError):
+            publish(target, {"error": True})
+            continue
+        investigate_once({**event, "commit": commit}, root / "work", target)
 
 
 if __name__ == "__main__":

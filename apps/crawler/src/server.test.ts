@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CrawlerAlreadyRunningError, type CrawlerRunState } from "./crawler-run-lock.js";
+import * as incident from "./incident.js";
 import {
   createCrawlerTriggerServer,
   listenCrawlerTriggerServer,
@@ -85,6 +86,8 @@ describe("crawler trigger server", () => {
   });
 
   test("障害対応の状態には明細と口座名を含めない", async () => {
+    // 修復コンテナ内には稼働版のハッシュがある。単体テストはその有無に依存させない。
+    vi.spyOn(incident, "sourceRevision").mockResolvedValueOnce(null);
     const baseUrl = await listen(createCrawlerTriggerServer({ getState: async () => idleState }));
     const res = await fetch(`${baseUrl}/repair/status`, { headers: authorizationHeaders });
     expect(res.status).toBe(200);

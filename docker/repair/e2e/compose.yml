@@ -1,0 +1,14 @@
+services:
+  e2e:
+    image: mf-repair-e2e:local
+    build:
+      context: ../../..
+      dockerfile: docker/repair/e2e/Dockerfile
+    network_mode: none
+    extra_hosts:
+      - "crawler:127.0.0.1"
+    shm_size: 256m
+    environment:
+      SCENARIO: ${SCENARIO:-success}
+    tmpfs:
+      - /state:uid=1000,gid=1000,mode=0700
