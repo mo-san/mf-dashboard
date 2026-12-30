@@ -13,6 +13,7 @@ import {
   type CrawlerRunState,
 } from "./crawler-run-lock.js";
 import { getCrawlerRunStatePath } from "./crawler-run-state.js";
+import { sourceRevision } from "./incident.js";
 import { error, info } from "./logger.js";
 
 const DEFAULT_PORT = 8766;
@@ -232,6 +233,28 @@ export function createCrawlerTriggerServer(options: CrawlerTriggerServerOptions 
   return createServer(async (request: IncomingMessage, response: ServerResponse) => {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
+
+      if (url.pathname === "/repair/status" || url.pathname === "/repair/probe") {
+        if (!hasValidRefreshToken(request)) {
+          json(response, 401, { error: "unauthorized" });
+          return;
+        }
+        if (url.pathname === "/repair/status") {
+          if (request.method !== "GET") return methodNotAllowed(response);
+          const state = await getState();
+          const { repairStatus } = await import("./repair-status.js");
+          json(response, 200, await repairStatus(state, await sourceRevision()));
+          return;
+        }
+        if (request.method !== "POST") return methodNotAllowed(response);
+        if (process.env.MF_REPAIR_PROBE !== "true" || (await getState()).running) {
+          json(response, 409, { error: "probe unavailable" });
+          return;
+        }
+        const { probeRefreshButton } = await import("./repair-status.js");
+        json(response, 200, { ready: await probeRefreshButton() });
+        return;
+      }
 
       if (url.pathname === "/status") {
         if (request.method !== "GET") {

@@ -4,6 +4,7 @@ const config: KnipConfig = {
   ignoreBinaries: ["ps"],
   ignoreDependencies: ["lefthook"],
   workspaces: {
+    ".": { entry: ["docker/repair/source-hash.mjs"] },
     "apps/crawler": {
       ignore: ["src/hooks/helpers.ts"],
     },

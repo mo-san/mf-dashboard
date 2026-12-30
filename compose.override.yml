@@ -26,10 +26,11 @@ services:
       - "${WEB_PUBLISH:-8765:8765}"
 
   crawler:
-    build:
-      args:
-        MF_DASHBOARD_REVISION: ${MF_DASHBOARD_REVISION:-}
+    volumes:
+      - repair_incidents:/app/repair-incidents
     environment:
+      MF_INCIDENT_DIR: /app/repair-incidents
+      MF_REPAIR_PROBE: ${MF_REPAIR_AUTO_APPLY:-false}
       CREDENTIALS_SOURCE: ${CREDENTIALS_SOURCE:-}
       MF_USERNAME: ${MF_USERNAME:-}
       MF_PASSWORD: ${MF_PASSWORD:-}
@@ -42,3 +43,44 @@ services:
       # コンテナの実行ユーザーは書けない (EACCES で画面が残らない)。data/ ならホストから
       # そのまま開け、コンテナを作り直しても残る
       CRAWLER_DEBUG_DIR: /app/data/debug
+
+  repair-ai:
+    profiles: [repair]
+    image: mf-dashboard-repair
+    build:
+      context: .
+      dockerfile: docker/repair/Dockerfile
+    restart: unless-stopped
+    environment:
+      MF_STATE: /state
+    command: ["python3", "worker.py"]
+    volumes:
+      - repair_requests:/state/requests:ro
+      - repair_answers:/state/answers
+      - repair_codex:/home/node/.codex
+
+  repair-controller:
+    profiles: [repair]
+    image: mf-dashboard-repair
+    restart: unless-stopped
+    environment:
+      MF_APP_ID: "6419128"
+      MF_INSTALLATION_ID: "198144977"
+      MF_NTFY_URL: ${MF_REPAIR_NTFY_URL:-}
+      MF_AUTO_APPLY: ${MF_REPAIR_AUTO_APPLY:-false}
+      REFRESH_TOKEN: ${REFRESH_TOKEN:?Set REFRESH_TOKEN}
+    command: ["python3", "mf_repair.py", "/state/db/repo", "/state"]
+    volumes:
+      - repair_incidents:/state/incidents:ro
+      - repair_requests:/state/requests
+      - repair_answers:/state/answers:ro
+      - repair_controller:/state/db
+      - repair_github:/run/github:ro
+
+volumes:
+  repair_incidents:
+  repair_requests:
+  repair_answers:
+  repair_codex:
+  repair_controller:
+  repair_github:
