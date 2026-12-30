@@ -28,8 +28,9 @@ services:
   crawler:
     volumes:
       - repair_incidents:/app/repair-incidents
+      - ./data/deployment-lock:/deploy
     environment:
-      MF_DEPLOY_LOCK: /app/data/mf-deploy.lock
+      MF_DEPLOY_LOCK: /deploy/mf-deploy.lock
       MF_INCIDENT_DIR: /app/repair-incidents
       MF_REPAIR_PROBE: ${MF_REPAIR_AUTO_APPLY:-false}
       CREDENTIALS_SOURCE: ${CREDENTIALS_SOURCE:-}
@@ -58,7 +59,7 @@ services:
       MF_DEPLOY_LOCK: /deploy/mf-deploy.lock
     command: ["python3", "worker.py"]
     volumes:
-      - ./data:/deploy
+      - ./data/deployment-lock:/deploy
       - repair_requests:/state/requests:ro
       - repair_answers:/state/answers
       - repair_codex:/home/node/.codex
@@ -75,7 +76,7 @@ services:
       REFRESH_TOKEN: ${REFRESH_TOKEN:?Set REFRESH_TOKEN}
     command: ["python3", "mf_repair.py", "/state/db/repo", "/state"]
     volumes:
-      - ./data:/deploy
+      - ./data/deployment-lock:/deploy
       - repair_incidents:/state/incidents:ro
       - repair_requests:/state/requests
       - repair_answers:/state/answers:ro
