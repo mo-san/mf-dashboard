@@ -1,5 +1,7 @@
 """pi4 上の障害記録を検査し、承認済みの変更だけを反映する。"""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import base64
 import json
 import os
@@ -20,6 +22,20 @@ AFTER = "const REFRESH_BUTTON_TIMEOUT_MS = 30000;"
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{64}")
 MAX_BYTES = 1024 * 1024
+
+
+@contextmanager
+def deployment_lock():
+    path = os.environ.get("MF_DEPLOY_LOCK")
+    if not path:
+        yield
+        return
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def read_json(path):
@@ -386,7 +402,8 @@ def main():
         db.execute("create unique index if not exists retry_id on jobs(retry)")
         while True:
             try:
-                scan(db, args.state, args.repo, os.environ.get("MF_AUTO_APPLY") == "true")
+                with deployment_lock():
+                    scan(db, args.state, args.repo, os.environ.get("MF_AUTO_APPLY") == "true")
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, sqlite3.Error):
                 print("自動処理を中断しました。次の確認を待ちます。", flush=True)
             time.sleep(30)

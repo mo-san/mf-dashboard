@@ -12,6 +12,7 @@ import {
   type CrawlerRunStateSnapshot,
   type CrawlerRunTimelineItem,
 } from "./crawler-run-state.js";
+import { acquireDeploymentLock } from "./deployment-lock.js";
 
 const DEFAULT_LOCK_PATH = path.resolve(import.meta.dirname, "../../../data/crawler-run.lock");
 const DEFAULT_MAX_WAIT_MINUTES = 20;
@@ -611,6 +612,29 @@ export async function acquireCrawlerRunLock(
   source: string,
   options: CrawlerRunLockOptions = {},
 ): Promise<CrawlerRunLock> {
+  const releaseDeployment = await acquireDeploymentLock();
+  try {
+    const lock = await acquireCrawlerRunLockInternal(source, options);
+    return {
+      ...lock,
+      release: async () => {
+        try {
+          await lock.release();
+        } finally {
+          await releaseDeployment();
+        }
+      },
+    };
+  } catch (error) {
+    await releaseDeployment();
+    throw error;
+  }
+}
+
+async function acquireCrawlerRunLockInternal(
+  source: string,
+  options: CrawlerRunLockOptions,
+): Promise<CrawlerRunLock> {
   const resolved = getOptions(options);
   await mkdir(path.dirname(resolved.lockPath), { recursive: true });
 
@@ -656,7 +680,7 @@ export async function acquireCrawlerRunLock(
   if (lockExists) {
     const state = await getCrawlerRunState(options);
     if (!state.running) {
-      return acquireCrawlerRunLock(source, options);
+      return acquireCrawlerRunLockInternal(source, options);
     }
     throw new CrawlerAlreadyRunningError(state);
   }
