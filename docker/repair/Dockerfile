@@ -1,4 +1,4 @@
-FROM mf-dashboard-crawler:latest
+FROM crawler-image
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git python3 && apt-get clean
 RUN npm install -g --ignore-scripts --no-audit --no-fund @openai/codex@0.180.0

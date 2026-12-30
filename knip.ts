@@ -1,7 +1,7 @@
 import type { KnipConfig } from "knip";
 
 const config: KnipConfig = {
-  ignoreBinaries: ["ps"],
+  ignoreBinaries: ["flock", "ps"],
   ignoreDependencies: ["lefthook"],
   workspaces: {
     ".": { entry: ["docker/repair/source-hash.mjs", "docker/repair/e2e/crawler.mjs"] },

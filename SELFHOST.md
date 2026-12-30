@@ -134,7 +134,7 @@ WEB_PUBLISH=127.0.0.1:8765:8765  # ホスト内だけ (外からは Tailscale �
 
 ## 障害調査と限定修正
 
-`repair` プロファイルで調査用の `repair-ai` と検証用の `repair-controller` を起動する。通常の起動はこの 2 サービスを対象にしない。既存の crawler イメージの Chromium を使い、ホスト側の Node.js やブラウザーに依存しない。
+通常の Compose 起動で調査用の `repair-ai` と検証用の `repair-controller` も起動する。crawler イメージを先にビルドし、その Chromium を使う。
 
 - crawler は失敗ごとに匿名の診断記録を `repair_incidents` ボリュームに残す。検証側は配備されたソースのハッシュを GitHub の main と照合し、一致したコミットだけを調査に渡す。
 - 調査側は `repair_codex` に保存した ChatGPT のログイン状態を使う。検証側だけが `repair_github` の `github.pem` を読める。調査側には Docker のソケット、口座データ、GitHub の秘密鍵を渡さない。
@@ -142,11 +142,12 @@ WEB_PUBLISH=127.0.0.1:8765:8765  # ホスト内だけ (外からは Tailscale �
 - 調査側は AI を呼ぶ前に実行 ID ごとの開始記録を `repair_answers` に保存する。回答が残らず調査が中断した場合、再起動後に同じ調査を繰り返さず「調査中に中断・要確認」と記録して通知する。
 - `MF_REPAIR_AUTO_APPLY=true` で、操作前に 5 秒で失敗し、30 秒以内に操作できた場合だけ、待機時間を 30 秒に変える修正を許可する。検証側は差分を再構成し、修正前の失敗と修正後の合格を確認して push する。本番は既存の定期デプロイに任せる。
 - 新しい版の稼働を確認できた場合だけ再実行する。別の更新が始まっていれば停止する。再実行の応答が失われたら二重送信を避けるため停止する。
+- クローラーと修復サービスは処理中に `data/mf-deploy.lock` の共有ロックを保持する。pi4 の定期デプロイは排他ロックが取れない場合、更新を次回に延期する。
 
 ```sh
 docker compose build crawler
-docker compose --profile repair build repair-ai
-docker compose --profile repair up -d repair-ai repair-controller
+docker compose build repair-ai
+docker compose up -d repair-ai repair-controller
 ```
 
 ## 起動

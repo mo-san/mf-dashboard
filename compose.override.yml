@@ -29,6 +29,7 @@ services:
     volumes:
       - repair_incidents:/app/repair-incidents
     environment:
+      MF_DEPLOY_LOCK: /app/data/mf-deploy.lock
       MF_INCIDENT_DIR: /app/repair-incidents
       MF_REPAIR_PROBE: ${MF_REPAIR_AUTO_APPLY:-false}
       CREDENTIALS_SOURCE: ${CREDENTIALS_SOURCE:-}
@@ -45,25 +46,28 @@ services:
       CRAWLER_DEBUG_DIR: /app/data/debug
 
   repair-ai:
-    profiles: [repair]
     image: mf-dashboard-repair
     build:
       context: .
       dockerfile: docker/repair/Dockerfile
+      additional_contexts:
+        crawler-image: service:crawler
     restart: unless-stopped
     environment:
       MF_STATE: /state
+      MF_DEPLOY_LOCK: /deploy/mf-deploy.lock
     command: ["python3", "worker.py"]
     volumes:
+      - ./data:/deploy
       - repair_requests:/state/requests:ro
       - repair_answers:/state/answers
       - repair_codex:/home/node/.codex
 
   repair-controller:
-    profiles: [repair]
     image: mf-dashboard-repair
     restart: unless-stopped
     environment:
+      MF_DEPLOY_LOCK: /deploy/mf-deploy.lock
       MF_APP_ID: "6419128"
       MF_INSTALLATION_ID: "198144977"
       MF_NTFY_URL: ${MF_REPAIR_NTFY_URL:-}
@@ -71,6 +75,7 @@ services:
       REFRESH_TOKEN: ${REFRESH_TOKEN:?Set REFRESH_TOKEN}
     command: ["python3", "mf_repair.py", "/state/db/repo", "/state"]
     volumes:
+      - ./data:/deploy
       - repair_incidents:/state/incidents:ro
       - repair_requests:/state/requests
       - repair_answers:/state/answers:ro
