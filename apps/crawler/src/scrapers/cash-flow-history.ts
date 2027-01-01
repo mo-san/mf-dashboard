@@ -43,17 +43,23 @@ export function isSupportedCashFlowAmount(value: string): boolean {
   return CASH_FLOW_AMOUNT_PATTERN.test(normalized);
 }
 
+/**
+ * 表示中の期間を、読み取った明細で置き換えてよいかを返す。
+ *
+ * 0 件で CSV リンクがある月は、明細がまだ無いのか読み損ねたのかを区別できない。集計値も 0 なら
+ * 置き換えずに保存済みの記録を残し、集計値が 0 でなければ読み損ねとして失敗させる。
+ */
 export async function verifyCashFlowRowsComplete(
   page: Page,
   detailCount: number,
   totals: readonly number[],
-): Promise<void> {
-  if (detailCount > 0) return;
+): Promise<boolean> {
+  if (detailCount > 0) return true;
 
-  const hasCsvLink = (await page.locator("a[href*='/cf/csv']").count()) > 0;
-  if (hasCsvLink || totals.some((total) => total !== 0)) {
+  if (totals.some((total) => total !== 0)) {
     throw new Error("Could not verify an explicit empty cash flow period");
   }
+  return (await page.locator("a[href*='/cf/csv']").count()) === 0;
 }
 
 export function parseCashFlowMonthHeader(headerText: string | null): string | null {
@@ -429,7 +435,12 @@ async function extractCashFlowOnce(
   // Parse detail items
   const detailRows = page.locator("#cf-detail-table tbody > tr");
   const detailCount = await detailRows.count();
-  await verifyCashFlowRowsComplete(page, detailCount, [totalIncome, totalExpense, balance]);
+  const isComplete = await verifyCashFlowRowsComplete(page, detailCount, [
+    totalIncome,
+    totalExpense,
+    balance,
+  ]);
+  if (!isComplete) warn(`${month}: no transactions shown; keeping the stored records`);
   const items: CashFlowItem[] = [];
 
   for (let i = 0; i < detailCount; i++) {
@@ -440,7 +451,7 @@ async function extractCashFlowOnce(
     month,
     periodStart,
     periodEnd,
-    isComplete: true,
+    isComplete,
     totalIncome,
     totalExpense,
     balance,

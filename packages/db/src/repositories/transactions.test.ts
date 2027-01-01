@@ -578,6 +578,19 @@ describe("saveTransactionsForMonth", () => {
     await expect(db.select().from(schema.transactions).all()).resolves.toHaveLength(2);
   });
 
+  test("読み手が空だと確認できないと明示した0件は、何も変えずに飛ばす", async () => {
+    await saveTransactionsForMonth(db, "2025-04", items);
+
+    await expect(
+      saveTransactionsForMonth(db, "2025-04", [], undefined, undefined, false),
+    ).resolves.toBe(0);
+
+    await expect(db.select().from(schema.transactions).all()).resolves.toHaveLength(2);
+    await expect(db.select().from(schema.cashFlowPeriods).all()).resolves.toEqual([
+      expect.objectContaining({ month: "2025-04", transactionCount: 2 }),
+    ]);
+  });
+
   test("完全性を確認できない非空入力でも既存データを削除しない", async () => {
     await saveTransactionsForMonth(db, "2025-04", items);
 

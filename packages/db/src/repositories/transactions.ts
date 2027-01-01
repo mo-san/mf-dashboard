@@ -221,12 +221,14 @@ export async function replaceTransactionsForMonth(
   items: CashFlowItem[],
   accountIdMap?: Map<string, number>,
   dateRange?: TransactionDateRange,
-  isComplete = items.length > 0,
+  isComplete?: boolean,
 ): Promise<number> {
   if (items.some((item) => !item.mfId || item.mfId.startsWith("unknown"))) {
     throw new Error("Invalid transactions: missing transaction ID");
   }
-  if (!isComplete) {
+  // 読み手が「0 件だが空とは確認できない」と明示した期間は、保存済みの記録を消さずに残す。
+  if (isComplete === false && items.length === 0) return 0;
+  if (!(isComplete ?? items.length > 0)) {
     throw new Error("Cannot replace an incomplete cash flow period");
   }
   const currentYear = parseInt(month.slice(0, 4), 10);
