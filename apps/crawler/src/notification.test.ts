@@ -14,6 +14,10 @@ vi.mock("./discord.js", () => ({
   sendDiscordNotification: vi.fn<() => Promise<void>>(),
   sendDiscordErrorNotification: vi.fn<() => Promise<void>>(),
 }));
+vi.mock("./ntfy.js", () => ({
+  recordRunSuccess: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  sendNtfyErrorNotification: vi.fn<() => Promise<void>>(),
+}));
 vi.mock("./slack.js", () => ({
   sendErrorNotification: vi.fn<() => Promise<void>>(),
 }));

@@ -31,6 +31,8 @@ services:
       - ./data/deployment-lock:/deploy
     environment:
       MF_DEPLOY_LOCK: /deploy/mf-deploy.lock
+      # 更新の失敗を送る ntfy のトピックの URL。空なら送らない
+      MF_NTFY_URL: ${MF_CRAWLER_NTFY_URL:-}
       MF_INCIDENT_DIR: /app/repair-incidents
       MF_REPAIR_PROBE: ${MF_REPAIR_AUTO_APPLY:-false}
       CREDENTIALS_SOURCE: ${CREDENTIALS_SOURCE:-}
