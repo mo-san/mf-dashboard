@@ -2,6 +2,7 @@ import type { Group } from "@mf-dashboard/db/types";
 import { formatUpdatedAt } from "./data-builder.js";
 import { sendDiscordNotification, sendDiscordErrorNotification } from "./discord.js";
 import { error, warn } from "./logger.js";
+import { recordRunSuccess, sendNtfyErrorNotification } from "./ntfy.js";
 import type { GroupData } from "./scraper.js";
 import { sendErrorNotification } from "./slack.js";
 import type { ScrapedData } from "./types.js";
@@ -37,6 +38,8 @@ export async function sendSuccessNotifications(
   groupDataList: GroupData[],
   defaultGroup: Group | null,
 ) {
+  await recordRunSuccess().catch((err) => warn("Failed to record run success:", err));
+
   const notifyGroupData = selectNotificationGroup(groupDataList, defaultGroup);
 
   if (!notifyGroupData) {
@@ -51,6 +54,7 @@ export async function sendFailureNotifications(err: Error) {
   const results = await Promise.allSettled([
     sendErrorNotification(err),
     sendDiscordErrorNotification(err),
+    sendNtfyErrorNotification(err),
   ]);
 
   logNotificationFailures(results, "Failed to send error notification:");
