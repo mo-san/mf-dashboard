@@ -67,27 +67,25 @@ describe("isSupportedCashFlowAmount", () => {
 });
 
 describe("verifyCashFlowRowsComplete", () => {
-  test("0件でもCSVリンクがなく集計値が0なら明示的な空期間として受け入れる", async () => {
-    const page = {
+  function pageWithCsvLinks(count: number): Page {
+    return {
       locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
-        count: vi.fn<() => Promise<number>>().mockResolvedValue(0),
+        count: vi.fn<() => Promise<number>>().mockResolvedValue(count),
       }),
     } as unknown as Page;
-
-    await expect(verifyCashFlowRowsComplete(page, 0, [0, 0, 0])).resolves.toBeUndefined();
-  });
+  }
 
   test.each([
-    [1, [0, 0, 0]],
-    [0, [1, 0, 1]],
-  ])("CSVリンク数 %i と集計値 %j の0件表示を完全とは扱わない", async (csvLinks, totals) => {
-    const page = {
-      locator: vi.fn<() => { count: () => Promise<number> }>().mockReturnValue({
-        count: vi.fn<() => Promise<number>>().mockResolvedValue(csvLinks),
-      }),
-    } as unknown as Page;
+    [0, true],
+    [1, false],
+  ])("0件で集計値が0のとき、CSVリンク数 %i なら置き換えの可否は %s", async (links, expected) => {
+    await expect(verifyCashFlowRowsComplete(pageWithCsvLinks(links), 0, [0, 0, 0])).resolves.toBe(
+      expected,
+    );
+  });
 
-    await expect(verifyCashFlowRowsComplete(page, 0, totals)).rejects.toThrow(
+  test("0件で集計値が0でなければ読み損ねとして失敗する", async () => {
+    await expect(verifyCashFlowRowsComplete(pageWithCsvLinks(0), 0, [1, 0, 1])).rejects.toThrow(
       "explicit empty cash flow period",
     );
   });
